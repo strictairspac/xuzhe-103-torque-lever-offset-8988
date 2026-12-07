@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { controls } from '../domain/controls'
+import { fields as recordFields } from '../domain/records'
 import { meta, rowTime } from '../core/workspace'
+import { versionLabel } from '../core/versioning'
 import { useWorkspace } from '../store'
 import SectionHead from '../components/SectionHead.vue'
 
@@ -31,18 +33,40 @@ const groups = computed(() => {
     finding.id, [finding.value, finding.detail, { good: '通过', warn: '需复核', neutral: '记录' }[finding.tone]].join(' · '),
   ]))
   const titles = new Map([...left.result.findings, ...right.result.findings].map(finding => [finding.id, finding.title]))
+
+  // 装配参数快照逐字段对照（含旧版不可确认引用）。
+  const assemblyLabels = new Map<string, string>()
+  const assembly = (run: typeof left) => {
+    const map = new Map<string, string>()
+    for (const input of run.inputs) {
+      for (const field of recordFields) {
+        const key = `${input.id || input.name}/${field.key}`
+        assemblyLabels.set(key, `${input.name} · ${field.label}`)
+        map.set(key, input.known && input.values[field.key] !== undefined && input.values[field.key] !== ''
+          ? `${input.values[field.key]}${field.unit ? ' ' + field.unit : ''}`
+          : '不可确认')
+      }
+    }
+    return map
+  }
+  const inputRefs = (run: typeof left) => new Map(run.inputs.map(input => [
+    input.id || input.name,
+    input.known ? `${input.name}（快照已冻结）` : `${input.name}（参数不可确认）`,
+  ]))
+
   return [
     { title: '方案参数', rows: rows(parameters(left.parameters), parameters(right.parameters), fieldLabels) },
+    { title: '装配参数快照', rows: rows(assembly(left), assembly(right), assemblyLabels) },
     { title: '结果指标', rows: rows(metrics(left), metrics(right)) },
     { title: '逐项发现', rows: rows(findings(left), findings(right), titles) },
-    { title: '参与演算的记录', rows: rows(new Map(left.inputs.map(name => [name, '已选'])), new Map(right.inputs.map(name => [name, '已选']))) },
+    { title: '参与演算的记录', rows: rows(inputRefs(left), inputRefs(right)) },
   ]
 })
 </script>
 
 <template>
   <main>
-    <SectionHead :title="meta.modules[4]" hint="选择两份已保存的演算，核对参数、指标、发现和输入记录的变化。" />
+    <SectionHead :title="meta.modules[4]" hint="选择两份已保存的演算版本，核对参数快照、指标、发现和输入记录的变化。" />
     <section v-if="!baseline || !candidate" class="empty">
       至少保存两份演算才能对照。<RouterLink class="app-link" to="/workbench">返回{{ meta.modules[2] }}</RouterLink>
     </section>
@@ -51,12 +75,12 @@ const groups = computed(() => {
         <div class="form-grid">
           <label class="field"><span>基准演算</span><select v-model="baselineId">
             <option v-for="(run, index) in app.state.runs" :key="run.id" :value="run.id" :disabled="run.id === candidateId">
-              第 {{ app.state.runs.length - index }} 次 · {{ run.scenario }} · {{ rowTime(run.at) }}
+              第 {{ app.state.runs.length - index }} 次 · {{ versionLabel(run) }} · {{ run.scenario }} · {{ rowTime(run.at) }}
             </option>
           </select></label>
           <label class="field"><span>比较演算</span><select v-model="candidateId">
             <option v-for="(run, index) in app.state.runs" :key="run.id" :value="run.id" :disabled="run.id === baselineId">
-              第 {{ app.state.runs.length - index }} 次 · {{ run.scenario }} · {{ rowTime(run.at) }}
+              第 {{ app.state.runs.length - index }} 次 · {{ versionLabel(run) }} · {{ run.scenario }} · {{ rowTime(run.at) }}
             </option>
           </select></label>
         </div>
@@ -66,8 +90,8 @@ const groups = computed(() => {
         </div>
       </section>
       <div class="form-grid comparison-summaries">
-        <section class="panel" data-testid="baseline-result"><small>基准结论</small><h2>{{ baseline.result.headline }}</h2></section>
-        <section class="panel" data-testid="candidate-result"><small>比较结论</small><h2>{{ candidate.result.headline }}</h2></section>
+        <section class="panel" data-testid="baseline-result"><small>基准结论 · {{ versionLabel(baseline) }}</small><h2>{{ baseline.result.headline }}</h2></section>
+        <section class="panel" data-testid="candidate-result"><small>比较结论 · {{ versionLabel(candidate) }}</small><h2>{{ candidate.result.headline }}</h2></section>
       </div>
       <section v-for="group in groups" :key="group.title" class="panel comparison-group">
         <h2>{{ group.title }}</h2>
